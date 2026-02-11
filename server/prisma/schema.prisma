@@ -1,0 +1,274 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// 用户模型
+model User {
+  id           Int     @id @default(autoincrement())
+  username     String  @unique @db.VarChar(50)
+  email        String  @unique @db.VarChar(100)
+  passwordHash String  @map("password_hash") @db.VarChar(255)
+  avatarUrl    String? @map("avatar_url") @db.VarChar(255)
+  isActive     Boolean @default(true) @map("is_active")
+
+  // 关联
+  userRoles          UserRole[]
+  leagueParticipants LeagueParticipant[]
+  teamMembers        TeamMember[]
+
+  createdAt        DateTime          @default(now()) @map("created_at")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
+  userGameAccounts UserGameAccount[]
+
+  @@map("users")
+}
+
+// 角色模型
+model Role {
+  id          Int     @id @default(autoincrement())
+  name        String  @unique @db.VarChar(50) // e.g. 'admin', 'user'
+  description String? @db.VarChar(255)
+
+  // 关联
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+// 权限模型
+model Permission {
+  id          Int     @id @default(autoincrement())
+  resource    String  @db.VarChar(50) // e.g. 'match', 'user'
+  action      String  @db.VarChar(50) // e.g. 'create', 'read'
+  description String? @db.VarChar(255)
+
+  // 关联
+  rolePermissions RolePermission[]
+
+  @@unique([resource, action])
+  @@map("permissions")
+}
+
+// 用户角色关联
+model UserRole {
+  userId Int @map("user_id")
+  roleId Int @map("role_id")
+
+  user User @relation(fields: [userId], references: [id])
+  role Role @relation(fields: [roleId], references: [id])
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+// 角色权限关联
+model RolePermission {
+  roleId       Int @map("role_id")
+  permissionId Int @map("permission_id")
+
+  role       Role       @relation(fields: [roleId], references: [id])
+  permission Permission @relation(fields: [permissionId], references: [id])
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+// === 游戏类型 (Game Type) ===
+model GameType {
+  id              Int     @id @default(autoincrement())
+  name            String  @db.VarChar(50) // e.g. 'Dota 2', 'League of Legends'
+  code            String  @unique @db.VarChar(20) // e.g. 'dota2', 'lol'
+  teamSize        Int     @default(5) @map("team_size")
+  description     String? @db.VarChar(255)
+  officialSiteUrl String? @map("official_site_url") @db.VarChar(255)
+
+  leagues          League[]
+  userGameAccounts UserGameAccount[]
+
+  @@map("game_types")
+}
+
+// === 联赛层 (League Layer) ===
+model League {
+  id          Int     @id @default(autoincrement())
+  name        String  @db.VarChar(100)
+  description String? @db.Text
+  ownerId     Int     @map("owner_id")
+
+  // 关联配置
+  gameTypeId Int      @map("game_type_id")
+  gameType   GameType @relation(fields: [gameTypeId], references: [id])
+
+  // 邀请码
+  inviteCodeCaptain String @unique @default(uuid()) @map("invite_code_captain")
+  inviteCodePlayer  String @unique @default(uuid()) @map("invite_code_player")
+
+  // 关联
+  participants LeagueParticipant[]
+  tournaments  Tournament[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("leagues")
+}
+
+model LeagueParticipant {
+  id       Int    @id @default(autoincrement())
+  leagueId Int    @map("league_id")
+  userId   Int    @map("user_id")
+  role     String // 'captain', 'player'
+
+  // 统计数据
+  matchesPlayed  Int @default(0) @map("matches_played")
+  matchesWon     Int @default(0) @map("matches_won")
+  tournamentsWon Int @default(0) @map("tournaments_won")
+
+  league League @relation(fields: [leagueId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@unique([leagueId, userId])
+  @@map("league_participants")
+}
+
+// === 锦标赛层 (Tournament Layer) ===
+model Tournament {
+  id           Int    @id @default(autoincrement())
+  leagueId     Int    @map("league_id")
+  title        String @db.VarChar(100)
+  stage        String // 'SETUP', 'RECRUITING', 'PLAYER_DRAFT', 'PAIRING', 'MATCHES_ONGOING', 'ROUND_FINISHED', 'FINISHED'
+  currentRound Int    @default(0) @map("current_round")
+
+  format        String // 'single_elimination', 'double_elimination', 'swiss'
+  pairingMethod String @map("pairing_method") // 'random', 'captain_pick'
+
+  // 赛制规则 (JSON)
+  seriesRules Json? @map("series_rules")
+
+  startDate    DateTime  @map("start_date")
+  winnerTeamId Int?      @map("winner_team_id")
+  finishedAt   DateTime? @map("finished_at")
+
+  // 关联
+  league  League  @relation(fields: [leagueId], references: [id])
+  teams   Team[]
+  matches Match[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("tournaments")
+}
+
+// 临时战队 (仅在单次锦标赛有效)
+model Team {
+  id           Int    @id @default(autoincrement())
+  tournamentId Int    @map("tournament_id")
+  name         String @db.VarChar(50)
+  captainId    Int    @map("captain_id")
+
+  // 关联
+  tournament Tournament   @relation(fields: [tournamentId], references: [id])
+  members    TeamMember[]
+  matchesA   Match[]      @relation("TeamA")
+  matchesB   Match[]      @relation("TeamB")
+  winnerAt   Match[]      @relation("WinnerTeam")
+
+  @@map("teams")
+}
+
+model TeamMember {
+  teamId Int @map("team_id")
+  userId Int @map("user_id")
+
+  team Team @relation(fields: [teamId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+
+  @@id([teamId, userId])
+  @@map("team_members")
+}
+
+// === 比赛层 (Match Layer) ===
+model Match {
+  id           Int @id @default(autoincrement())
+  tournamentId Int @map("tournament_id")
+
+  // 对阵信息
+  teamAId      Int? @map("team_a_id")
+  teamBId      Int? @map("team_b_id")
+  winnerTeamId Int? @map("winner_team_id")
+
+  // 赛程位置
+  round        Int
+  bracketPos   Int  @map("bracket_pos")
+  nextMatchId  Int? @map("next_match_id")
+  loserMatchId Int? @map("loser_match_id")
+
+  status    String // 'pending', 'ongoing', 'finished'
+  startTime DateTime? @map("start_time")
+  endTime   DateTime? @map("end_time")
+
+  // Series (番战) 信息
+  boFormat   Int @default(1) @map("bo_format")
+  scoreTeamA Int @default(0) @map("score_team_a")
+  scoreTeamB Int @default(0) @map("score_team_b")
+
+  // 关联
+  tournament Tournament  @relation(fields: [tournamentId], references: [id])
+  teamA      Team?       @relation("TeamA", fields: [teamAId], references: [id])
+  teamB      Team?       @relation("TeamB", fields: [teamBId], references: [id])
+  winnerTeam Team?       @relation("WinnerTeam", fields: [winnerTeamId], references: [id])
+  games      MatchGame[]
+
+  @@map("matches")
+}
+
+model MatchGame {
+  id      Int @id @default(autoincrement())
+  matchId Int @map("match_id")
+
+  gameNumber   Int  @map("game_number")
+  winnerTeamId Int? @map("winner_team_id")
+
+  status    String // 'pending', 'ongoing', 'finished'
+  startTime DateTime? @map("start_time")
+  endTime   DateTime? @map("end_time")
+
+  // 比赛统计数据 (JSON)
+  statsData Json? @map("stats_data")
+
+  // 外部比赛 ID (用于同步)
+  externalMatchId String? @map("external_match_id") @db.VarChar(50)
+
+  match Match @relation(fields: [matchId], references: [id])
+
+  @@map("match_games")
+}
+
+// 用户游戏账号 (用于身份验证和数据同步)
+model UserGameAccount {
+  userId     Int     @map("user_id")
+  gameTypeId Int     @map("game_type_id")
+  identity   String  @db.VarChar(100) // 例如 Steam ID
+  verified   Boolean @default(false)
+
+  user     User     @relation(fields: [userId], references: [id])
+  gameType GameType @relation(fields: [gameTypeId], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@id([userId, gameTypeId])
+  @@map("user_game_accounts")
+}
